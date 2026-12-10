@@ -31,8 +31,15 @@ MODEL_LIFECYCLE_STATUSES = [
     "Trained",
     "Validation Pending",
     "Validation Passed",
+    "Backtested",
     "Paper Trading",
     "Active",
     "Rejected",
     "Archived",
+]
+
+MODEL_ROLES = [
+    "Primary",
+    "Confirmatory",
+    "Regime",
 ]

@@ -25,10 +25,13 @@ def get_universe_symbols(
     industries: Optional[Sequence[str]] = None,
     custom_symbols: Optional[Sequence[str]] = None,
     min_history_days: int = DEFAULT_MIN_HISTORY_DAYS,
+    only_fno: bool = False,
+    cap_tiers: Optional[Sequence[str]] = None,
     market_db_path: Optional[Path] = None,
 ) -> List[str]:
     """Return sorted list of NSE symbols matching the selected universe filter."""
     with market_db_session(market_db_path) as conn:
+        base_symbols: List[str] = []
         if mode == "individual" or mode == "custom":
             syms = sorted({s.strip().upper() for s in (custom_symbols or []) if s and s.strip()})
             if not syms:
@@ -45,9 +48,9 @@ def get_universe_symbols(
                 """,
                 (*syms, min_history_days),
             ).fetchall()
-            return [r["symbol"] for r in rows]
+            base_symbols = [r["symbol"] for r in rows]
 
-        if mode == "sector" and sectors:
+        elif mode == "sector" and sectors:
             sec_list = [s.strip().upper() for s in sectors if s and s.strip()]
             placeholders = ",".join("?" for _ in sec_list)
             rows = conn.execute(
@@ -62,9 +65,9 @@ def get_universe_symbols(
                 """,
                 (*sec_list, min_history_days),
             ).fetchall()
-            return [r["symbol"] for r in rows]
+            base_symbols = [r["symbol"] for r in rows]
 
-        if mode == "industry" and industries:
+        elif mode == "industry" and industries:
             ind_list = [i.strip() for i in industries if i and i.strip()]
             placeholders = ",".join("?" for _ in ind_list)
             rows = conn.execute(
@@ -79,20 +82,49 @@ def get_universe_symbols(
                 """,
                 (*ind_list, min_history_days),
             ).fetchall()
-            return [r["symbol"] for r in rows]
+            base_symbols = [r["symbol"] for r in rows]
 
-        # Default: full universe meeting minimum history requirement
-        rows = conn.execute(
-            """
-            SELECT symbol, COUNT(*) AS cnt
-            FROM daily_price_history
-            GROUP BY symbol
-            HAVING cnt >= ?
-            ORDER BY symbol
-            """,
-            (min_history_days,),
-        ).fetchall()
-        return [r["symbol"] for r in rows]
+        else:
+            # Default: full universe meeting minimum history requirement
+            rows = conn.execute(
+                """
+                SELECT symbol, COUNT(*) AS cnt
+                FROM daily_price_history
+                GROUP BY symbol
+                HAVING cnt >= ?
+                ORDER BY symbol
+                """,
+                (min_history_days,),
+            ).fetchall()
+            base_symbols = [r["symbol"] for r in rows]
+
+        if not base_symbols:
+            return []
+
+        if only_fno:
+            fno_rows = conn.execute(
+                "SELECT nse_symbol FROM security_master WHERE is_fno IN ('1', 'Y', 'TRUE')"
+            ).fetchall()
+            fno_set = {r["nse_symbol"] for r in fno_rows}
+            base_symbols = [s for s in base_symbols if s in fno_set]
+
+        if cap_tiers:
+            tier_list = [t.strip() for t in cap_tiers if t and t.strip()]
+            if tier_list:
+                ph_t = ",".join("?" for _ in tier_list)
+                cap_rows = conn.execute(
+                    f"""
+                    SELECT REPLACE(ticker, '.NS', '') AS sym
+                    FROM funda_milestone_market_caps
+                    WHERE milestone_date = (SELECT MAX(milestone_date) FROM funda_milestone_market_caps)
+                      AND sebi_tier IN ({ph_t})
+                    """,
+                    tier_list,
+                ).fetchall()
+                cap_set = {r["sym"] for r in cap_rows}
+                base_symbols = [s for s in base_symbols if s in cap_set]
+
+        return base_symbols
 
 
 def load_daily_ohlcv(

@@ -1,0 +1,14 @@
+{
+  "run_id": "RUN-80624B49A7",
+  "model_id": "MOD-A108AFAC95",
+  "version_number": 1,
+  "num_stocks": 1173,
+  "num_observations": 568228,
+  "num_features": 59,
+  "train_metrics": {
+    "n_states": 3.0
+  },
+  "cv_metrics": {},
+  "feature_importances": [],
+  "sha256_hash": "3f8ca3cdbf4af758117e1b8a88dccdb6b0a49213ba4b926fecc4e72ffd7d962e"
+}

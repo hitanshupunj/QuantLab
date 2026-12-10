@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS ml_model_definitions (
     model_id TEXT PRIMARY KEY,
     model_name TEXT NOT NULL UNIQUE,
     objective TEXT NOT NULL, -- classification, regression, ranking, anomaly_detection, clustering, regime_detection
+    model_role TEXT NOT NULL DEFAULT 'Primary', -- Primary, Confirmatory, Regime
     description TEXT,
     current_status TEXT NOT NULL DEFAULT 'Draft',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -351,6 +352,9 @@ def init_quantlab_db(db_path: Optional[Path] = None) -> None:
     """Create all Quant Lab tables and indexes idempotently."""
     with quantlab_db_session(db_path) as conn:
         conn.executescript(QUANTLAB_SCHEMA_SQL)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(ml_model_definitions)").fetchall()}
+        if "model_role" not in cols:
+            conn.execute("ALTER TABLE ml_model_definitions ADD COLUMN model_role TEXT NOT NULL DEFAULT 'Primary'")
 
 
 def list_quantlab_tables(db_path: Optional[Path] = None) -> list[str]:

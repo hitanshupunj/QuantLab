@@ -1,0 +1,20 @@
+{
+  "run_id": "RUN-08A56A9901",
+  "model_id": "MOD-A39E598EBA",
+  "version_number": 1,
+  "num_stocks": 13,
+  "num_observations": 6708,
+  "num_features": 66,
+  "train_metrics": {
+    "n_states": 3.0,
+    "mean_confidence": 0.9926248524871895
+  },
+  "cv_metrics": {},
+  "feature_importances": [],
+  "state_labels": {
+    "1": "1: Bull / Uptrend (5d: +5.13%, vol: 50.6%)",
+    "2": "2: Sideways / Neutral (5d: +0.61%, vol: 34.7%)",
+    "0": "0: Weak / Downtrend (5d: -0.15%, vol: 36.1%)"
+  },
+  "sha256_hash": "45df3e0bcd1d091a9b034d67baa0e358575d38245d853a03c8c10608b21dd7f0"
+}

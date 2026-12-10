@@ -1,0 +1,19 @@
+{
+  "run_id": "RUN-CB495E34E6",
+  "model_id": "MOD-DD1903D7DF",
+  "version_number": 1,
+  "num_stocks": 1173,
+  "num_observations": 568228,
+  "num_features": 18,
+  "train_metrics": {
+    "anomaly_rate": 0.050001055914175294,
+    "mean_anomaly_score": -0.09200100643612363
+  },
+  "cv_metrics": {},
+  "feature_importances": [],
+  "state_labels": {
+    "0": "0: Normal Market Behavior",
+    "1": "1: Anomalous / Extreme Event"
+  },
+  "sha256_hash": "97dbf4458f982eb9a0627cd7bc5988663eafeefd075e5c774d3a93f4b1513ed9"
+}

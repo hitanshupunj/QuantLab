@@ -128,3 +128,14 @@ def test_model_repo_versioned_runs_and_status_history(tmp_path):
     update_model_status(model_id, "Trained", run_id=run2, notes="Completed v2", db_path=db_path)
     runs_after = list_training_runs(db_path=db_path)
     assert runs_after[0]["model_status"] == "Trained"
+
+    from database.repositories.model_repo import delete_model_definition, list_model_definitions, update_model_role
+    update_model_role(model_id, "Confirmatory", db_path=db_path)
+    models = list_model_definitions(db_path=db_path)
+    assert models[0]["model_role"] == "Confirmatory"
+
+    del_res = delete_model_definition(model_id, db_path=db_path)
+    assert del_res["runs_deleted"] == 2
+    assert list_model_definitions(db_path=db_path) == []
+    assert list_training_runs(db_path=db_path) == []
+

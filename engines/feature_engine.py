@@ -36,6 +36,11 @@ FEATURE_GROUPS: Dict[str, List[str]] = {
         "rs_vs_nifty_5d", "rs_vs_nifty_20d", "rs_vs_sector_5d",
         "rs_vs_sector_20d", "cs_momentum_rank_20d",
     ],
+    "sector": [
+        "sector_ret_1d", "sector_ret_5d", "sector_ret_20d",
+        "sector_breadth_above_sma50", "sector_avg_rsi14",
+        "sector_rel_volume", "sector_momentum_rank_20d",
+    ],
     "weekly": [
         "w_rsi14", "w_sma10_slope", "w_sma40_slope", "w_adx14", "w_roc12",
         "w_atr_pct", "w_bb_width", "w_bb_position", "w_rel_volume",
@@ -145,11 +150,41 @@ def build_feature_matrix(
         df["rs_vs_nifty_5d"] = np.nan
         df["rs_vs_nifty_20d"] = np.nan
 
-    # Relative strength vs Sector (point-in-time cross-sectional mean)
-    sec_5 = df.groupby(["sector", "trade_date"])["ret_5d"].transform("mean")
-    sec_20 = df.groupby(["sector", "trade_date"])["ret_20d_tmp"].transform("mean")
-    df["rs_vs_sector_5d"] = df["ret_5d"] - sec_5
-    df["rs_vs_sector_20d"] = df["ret_20d_tmp"] - sec_20
+    # Relative strength & Sector features (point-in-time cross-sectional)
+    if "sector" in df.columns:
+        sec_col = df["sector"].fillna("UNKNOWN")
+        sec_1 = df.groupby([sec_col, "trade_date"])["ret_1d"].transform("mean")
+        sec_5 = df.groupby([sec_col, "trade_date"])["ret_5d"].transform("mean")
+        sec_20 = df.groupby([sec_col, "trade_date"])["ret_20d_tmp"].transform("mean")
+        df["sector_ret_1d"] = sec_1
+        df["sector_ret_5d"] = sec_5
+        df["sector_ret_20d"] = sec_20
+        df["sector_breadth_above_sma50"] = (
+            (df["close"] > df["sma50"]).astype(float).groupby([sec_col, df["trade_date"]]).transform("mean")
+        )
+        df["sector_avg_rsi14"] = df.groupby([sec_col, "trade_date"])["rsi14"].transform("mean")
+        df["sector_rel_volume"] = df.groupby([sec_col, "trade_date"])["rel_volume"].transform("mean")
+        sec_daily = (
+            df.assign(_sec=sec_col)
+            .groupby(["trade_date", "_sec"], as_index=False)["sector_ret_20d"]
+            .first()
+        )
+        sec_daily["sector_momentum_rank_20d"] = sec_daily.groupby("trade_date")["sector_ret_20d"].rank(pct=True)
+        df = df.merge(
+            sec_daily[["trade_date", "_sec", "sector_momentum_rank_20d"]].rename(columns={"_sec": "sector"}),
+            on=["trade_date", "sector"],
+            how="left",
+        )
+        df["rs_vs_sector_5d"] = df["ret_5d"] - sec_5
+        df["rs_vs_sector_20d"] = df["ret_20d_tmp"] - sec_20
+    else:
+        for col in (
+            "sector_ret_1d", "sector_ret_5d", "sector_ret_20d",
+            "sector_breadth_above_sma50", "sector_avg_rsi14",
+            "sector_rel_volume", "sector_momentum_rank_20d",
+            "rs_vs_sector_5d", "rs_vs_sector_20d",
+        ):
+            df[col] = np.nan
 
     # Cross-sectional momentum rank (percentile rank per trade_date)
     df["cs_momentum_rank_20d"] = df.groupby("trade_date")["ret_20d_tmp"].rank(pct=True)

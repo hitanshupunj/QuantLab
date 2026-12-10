@@ -1,0 +1,326 @@
+{
+  "run_id": "RUN-0A59669B83",
+  "model_id": "MOD-2E793BB0C1",
+  "version_number": 1,
+  "num_stocks": 50,
+  "num_observations": 24997,
+  "num_features": 59,
+  "train_metrics": {
+    "accuracy": 0.9264311717406088,
+    "precision": 0.9719101123595506,
+    "recall": 0.22151088348271447,
+    "f1": 0.3607924921793535,
+    "mean_confidence": 0.9107814339632357,
+    "high_conf_accuracy": 0.9375102644112334,
+    "roc_auc": 0.9497960203037314,
+    "log_loss": 0.18575268708535514
+  },
+  "cv_metrics": {
+    "accuracy": 0.8849239304642289,
+    "precision": 0.1635897435897436,
+    "recall": 0.01426652515194137,
+    "f1": 0.025839072358213047,
+    "mean_confidence": 0.9244493608067575,
+    "high_conf_accuracy": 0.8894685201637161,
+    "roc_auc": 0.6002145637994216,
+    "log_loss": 0.3830007477995248
+  },
+  "feature_importances": [
+    {
+      "feature": "atr_pct",
+      "importance": 0.06837250292301178,
+      "importance_pct": 6.837250021674553
+    },
+    {
+      "feature": "sma50",
+      "importance": 0.0246790312230587,
+      "importance_pct": 2.4679030246232836
+    },
+    {
+      "feature": "ema100",
+      "importance": 0.024461330845952034,
+      "importance_pct": 2.4461329877743014
+    },
+    {
+      "feature": "sma20",
+      "importance": 0.02445916086435318,
+      "importance_pct": 2.445915989623005
+    },
+    {
+      "feature": "w_sma40_slope",
+      "importance": 0.024442771449685097,
+      "importance_pct": 2.444277048221068
+    },
+    {
+      "feature": "sma200",
+      "importance": 0.022809652611613274,
+      "importance_pct": 2.2809651708779675
+    },
+    {
+      "feature": "w_bb_width",
+      "importance": 0.02251552790403366,
+      "importance_pct": 2.251552701284187
+    },
+    {
+      "feature": "ema50",
+      "importance": 0.022488966584205627,
+      "importance_pct": 2.248896569406517
+    },
+    {
+      "feature": "ema200",
+      "importance": 0.02157997526228428,
+      "importance_pct": 2.157997440812279
+    },
+    {
+      "feature": "ema20",
+      "importance": 0.02108834683895111,
+      "importance_pct": 2.1088346004248875
+    },
+    {
+      "feature": "hist_vol_20d",
+      "importance": 0.021012023091316223,
+      "importance_pct": 2.1012022259634966
+    },
+    {
+      "feature": "atr14",
+      "importance": 0.020674442872405052,
+      "importance_pct": 2.067444205408563
+    },
+    {
+      "feature": "w_rel_volume",
+      "importance": 0.020554497838020325,
+      "importance_pct": 2.055449702444847
+    },
+    {
+      "feature": "w_sma10_slope",
+      "importance": 0.020085854455828667,
+      "importance_pct": 2.0085853660806285
+    },
+    {
+      "feature": "w_adx14",
+      "importance": 0.019758768379688263,
+      "importance_pct": 1.9758767597612346
+    },
+    {
+      "feature": "w_atr_pct",
+      "importance": 0.019732670858502388,
+      "importance_pct": 1.9732670077459442
+    },
+    {
+      "feature": "adx14",
+      "importance": 0.019665177911520004,
+      "importance_pct": 1.9665177133148508
+    },
+    {
+      "feature": "w_rsi14",
+      "importance": 0.01941188983619213,
+      "importance_pct": 1.9411889067846084
+    },
+    {
+      "feature": "price_vs_sma50_pct",
+      "importance": 0.019323473796248436,
+      "importance_pct": 1.9323473031402003
+    },
+    {
+      "feature": "high_low_range_pct",
+      "importance": 0.01892073266208172,
+      "importance_pct": 1.8920731913176267
+    },
+    {
+      "feature": "roc10",
+      "importance": 0.0186216551810503,
+      "importance_pct": 1.8621654443982696
+    },
+    {
+      "feature": "price_vs_sma200_pct",
+      "importance": 0.018113721162080765,
+      "importance_pct": 1.8113720445117805
+    },
+    {
+      "feature": "w_bb_position",
+      "importance": 0.017681146040558815,
+      "importance_pct": 1.7681145340717699
+    },
+    {
+      "feature": "w_dist_high_50w",
+      "importance": 0.017241187393665314,
+      "importance_pct": 1.7241186711238292
+    },
+    {
+      "feature": "macd_hist",
+      "importance": 0.01715872623026371,
+      "importance_pct": 1.71587255511006
+    },
+    {
+      "feature": "sma20_slope",
+      "importance": 0.016727881506085396,
+      "importance_pct": 1.672788084397564
+    },
+    {
+      "feature": "w_dist_high_20w",
+      "importance": 0.016418352723121643,
+      "importance_pct": 1.641835207326341
+    },
+    {
+      "feature": "bb_width",
+      "importance": 0.016199151054024696,
+      "importance_pct": 1.619915041284273
+    },
+    {
+      "feature": "macd_signal",
+      "importance": 0.016196358948946,
+      "importance_pct": 1.619635830787455
+    },
+    {
+      "feature": "roc20",
+      "importance": 0.015535957179963589,
+      "importance_pct": 1.553595656503164
+    },
+    {
+      "feature": "daily_range_pct",
+      "importance": 0.015383198857307434,
+      "importance_pct": 1.5383198248421843
+    },
+    {
+      "feature": "sma50_slope",
+      "importance": 0.015358656644821167,
+      "importance_pct": 1.5358656036906986
+    },
+    {
+      "feature": "w_roc12",
+      "importance": 0.015302333049476147,
+      "importance_pct": 1.5302332443791322
+    },
+    {
+      "feature": "obv_ratio_20d",
+      "importance": 0.015276064164936543,
+      "importance_pct": 1.5276063560291473
+    },
+    {
+      "feature": "rs_vs_nifty_20d",
+      "importance": 0.015169220045208931,
+      "importance_pct": 1.5169219444792879
+    },
+    {
+      "feature": "macd",
+      "importance": 0.015140600502490997,
+      "importance_pct": 1.5140599903207743
+    },
+    {
+      "feature": "ret_3d",
+      "importance": 0.014797496609389782,
+      "importance_pct": 1.4797496023686993
+    },
+    {
+      "feature": "plus_di14",
+      "importance": 0.014451725408434868,
+      "importance_pct": 1.445172483641812
+    },
+    {
+      "feature": "ret_5d",
+      "importance": 0.014329317025840282,
+      "importance_pct": 1.4329316458668606
+    },
+    {
+      "feature": "stoch_k",
+      "importance": 0.014054331928491592,
+      "importance_pct": 1.4054331372204159
+    },
+    {
+      "feature": "rsi14",
+      "importance": 0.013976287096738815,
+      "importance_pct": 1.397628654354049
+    },
+    {
+      "feature": "bb_position",
+      "importance": 0.013725075870752335,
+      "importance_pct": 1.3725075327497254
+    },
+    {
+      "feature": "cs_momentum_rank_20d",
+      "importance": 0.013483931310474873,
+      "importance_pct": 1.3483930776764586
+    },
+    {
+      "feature": "rs_vs_sector_20d",
+      "importance": 0.013430997729301453,
+      "importance_pct": 1.343099719768634
+    },
+    {
+      "feature": "minus_di14",
+      "importance": 0.013299224898219109,
+      "importance_pct": 1.3299224371819724
+    },
+    {
+      "feature": "stoch_d",
+      "importance": 0.012911751866340637,
+      "importance_pct": 1.2911751355277903
+    },
+    {
+      "feature": "price_vs_ema20_pct",
+      "importance": 0.012341035529971123,
+      "importance_pct": 1.2341035041498032
+    },
+    {
+      "feature": "rs_vs_nifty_5d",
+      "importance": 0.012107652612030506,
+      "importance_pct": 1.2107652132794993
+    },
+    {
+      "feature": "rs_vs_sector_5d",
+      "importance": 0.012103580869734287,
+      "importance_pct": 1.2103580390659938
+    },
+    {
+      "feature": "momentum_10",
+      "importance": 0.01152313407510519,
+      "importance_pct": 1.1523133619005625
+    },
+    {
+      "feature": "vol_price_corr_10d",
+      "importance": 0.011455767787992954,
+      "importance_pct": 1.1455767334559828
+    },
+    {
+      "feature": "ret_1d",
+      "importance": 0.009363428689539433,
+      "importance_pct": 0.9363428318923614
+    },
+    {
+      "feature": "rel_volume",
+      "importance": 0.009120560251176357,
+      "importance_pct": 0.9120559890173565
+    },
+    {
+      "feature": "gap_pct",
+      "importance": 0.008892448619008064,
+      "importance_pct": 0.8892448267034208
+    },
+    {
+      "feature": "ha_green_2d",
+      "importance": 0.007626455742865801,
+      "importance_pct": 0.7626455441001472
+    },
+    {
+      "feature": "candle_body_pct",
+      "importance": 0.007520347833633423,
+      "importance_pct": 0.7520347535968972
+    },
+    {
+      "feature": "lower_wick_pct",
+      "importance": 0.007446697913110256,
+      "importance_pct": 0.7446697618360958
+    },
+    {
+      "feature": "vol_change_1d",
+      "importance": 0.007247357629239559,
+      "importance_pct": 0.724735734238039
+    },
+    {
+      "feature": "upper_wick_pct",
+      "importance": 0.007230423390865326,
+      "importance_pct": 0.7230423104676434
+    }
+  ],
+  "sha256_hash": "acf8e5883cc81e23976830ade707f3f6061c9448bfbac62b66f634ac925f3258"
+}

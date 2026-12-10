@@ -1,0 +1,53 @@
+{
+  "run_id": "RUN-CB495E34E6",
+  "model_id": "MOD-DD1903D7DF",
+  "model_name": "Sector Anamoly",
+  "version_number": 1,
+  "objective": "anomaly_detection",
+  "algorithm": "isolation_forest",
+  "target_name": "anomaly_detection",
+  "horizon_days": 5,
+  "threshold": 0.0,
+  "feature_columns": [
+    "sector_ret_1d",
+    "sector_ret_5d",
+    "sector_ret_20d",
+    "sector_breadth_above_sma50",
+    "sector_avg_rsi14",
+    "sector_rel_volume",
+    "sector_momentum_rank_20d",
+    "w_rsi14",
+    "w_sma10_slope",
+    "w_sma40_slope",
+    "w_adx14",
+    "w_roc12",
+    "w_atr_pct",
+    "w_bb_width",
+    "w_bb_position",
+    "w_rel_volume",
+    "w_dist_high_20w",
+    "w_dist_high_50w"
+  ],
+  "feature_groups": [
+    "sector"
+  ],
+  "include_weekly": true,
+  "hyperparameters": {
+    "n_estimators": 150,
+    "contamination": 0.05
+  },
+  "universe_config": {
+    "mode": "full",
+    "sectors": [],
+    "industries": [],
+    "custom_symbols": [],
+    "min_history_days": 500
+  },
+  "train_start_date": "2022-06-01",
+  "train_end_date": "2024-06-30",
+  "random_seed": 42,
+  "state_labels": {
+    "0": "0: Normal Market Behavior",
+    "1": "1: Anomalous / Extreme Event"
+  }
+}

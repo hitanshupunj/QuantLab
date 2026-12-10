@@ -1,0 +1,15 @@
+{
+  "run_id": "RUN-3F02314792",
+  "model_id": "MOD-2E793BB0C1",
+  "version_number": 3,
+  "num_stocks": 50,
+  "num_observations": 25497,
+  "num_features": 59,
+  "train_metrics": {
+    "n_states": 3.0,
+    "mean_confidence": 0.989325120831165
+  },
+  "cv_metrics": {},
+  "feature_importances": [],
+  "sha256_hash": "fec07507bdcf2f3fc8643f6202c03fd6ae9a710400387b89352af6f2b446eb7b"
+}
