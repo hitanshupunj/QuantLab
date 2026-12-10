@@ -13,7 +13,7 @@ from config.settings import (
     DEFAULT_MIN_HISTORY_DAYS,
     DEFAULT_WARMUP_DAYS,
 )
-from database.connection import quantlab_db_session
+from database.connection import market_db_session, quantlab_db_session
 from database.repositories.model_repo import get_training_run, update_model_status
 from engines.data_loader import get_universe_symbols, load_daily_ohlcv
 from engines.feature_engine import build_feature_matrix
@@ -122,6 +122,58 @@ def _calc_sell_cost(notional: float, costs: Dict[str, float]) -> float:
         + costs.get("sebi_pct", 0.0)
     )
     return float(notional * rate)
+
+
+def _load_benchmark_series(
+    benchmark_symbol: str,
+    start_date: str,
+    end_date: str,
+    market_db_path: Optional[Path] = None,
+    quantlab_db_path: Optional[Path] = None,
+) -> pd.DataFrame:
+    """Load precomputed benchmark series or build an equal-weighted sector index on the fly."""
+    with quantlab_db_session(quantlab_db_path) as conn:
+        bench_df = pd.read_sql_query(
+            """
+            SELECT trade_date, close, daily_return
+            FROM benchmark_daily_ohlcv
+            WHERE symbol = ? AND trade_date BETWEEN ? AND ?
+            ORDER BY trade_date ASC
+            """,
+            conn,
+            params=(benchmark_symbol, start_date, end_date),
+        )
+    if not bench_df.empty:
+        first_b = pd.Timestamp(bench_df["trade_date"].iloc[0])
+        if first_b <= pd.Timestamp(start_date) + pd.Timedelta(days=14):
+            return bench_df
+
+    sector_key = "NIFTY50" if benchmark_symbol == DEFAULT_BENCHMARK_SYMBOL else benchmark_symbol
+    with market_db_session(market_db_path) as mconn:
+        sec_df = pd.read_sql_query(
+            """
+            SELECT d.symbol, d.trade_date, d.close
+            FROM daily_price_history d
+            JOIN sector_index_map s ON d.symbol = s.symbol
+            WHERE s.sector = ? AND d.trade_date BETWEEN ? AND ?
+            ORDER BY d.symbol ASC, d.trade_date ASC
+            """,
+            mconn,
+            params=(sector_key, start_date, end_date),
+        )
+    if sec_df.empty:
+        return bench_df if not bench_df.empty else pd.DataFrame(columns=["trade_date", "close", "daily_return"])
+
+    sec_df["ret"] = sec_df.groupby("symbol")["close"].pct_change()
+    daily_agg = (
+        sec_df.groupby("trade_date", as_index=False)["ret"]
+        .mean()
+        .sort_values("trade_date")
+        .reset_index(drop=True)
+    )
+    daily_agg["daily_return"] = daily_agg["ret"].fillna(0.0)
+    daily_agg["close"] = 100.0 * (1.0 + daily_agg["daily_return"]).cumprod()
+    return daily_agg[["trade_date", "close", "daily_return"]]
 
 
 def run_backtest(
@@ -632,19 +684,15 @@ def run_backtest(
                 excl_reason,
             ))
 
-    # Align benchmark series
+    # Align benchmark series (precomputed benchmark_daily_ohlcv or equal-weighted sector index)
     emit_progress(progress_cb, 0.90, f"Aligning {benchmark_symbol} benchmark & computing metrics...")
-    with quantlab_db_session(quantlab_db_path) as conn:
-        bench_df = pd.read_sql_query(
-            """
-            SELECT trade_date, close, daily_return
-            FROM benchmark_daily_ohlcv
-            WHERE symbol = ? AND trade_date BETWEEN ? AND ?
-            ORDER BY trade_date ASC
-            """,
-            conn,
-            params=(benchmark_symbol, dates[0], dates[-1]),
-        )
+    bench_df = _load_benchmark_series(
+        benchmark_symbol=benchmark_symbol,
+        start_date=dates[0],
+        end_date=dates[-1],
+        market_db_path=market_db_path,
+        quantlab_db_path=quantlab_db_path,
+    )
 
     bench_rows: List[tuple] = []
     bench_total_ret = 0.0
@@ -707,7 +755,13 @@ def run_backtest(
             (
                 backtest_id, run_id, strategy_id, dates[0], dates[-1],
                 float(initial_capital), benchmark_symbol,
-                json.dumps({"mode": eff_mode, "sectors": list(eff_sectors or []), "custom_symbols": list(eff_symbols or [])}),
+                json.dumps({
+                    "mode": eff_mode,
+                    "sectors": list(eff_sectors or []),
+                    "custom_symbols": list(eff_symbols or []),
+                    "only_fno": bool(only_fno),
+                    "cap_tiers": list(cap_tiers or []),
+                }),
             ),
         )
         conn.executemany(
@@ -895,10 +949,359 @@ def get_backtest_details(backtest_id: str, db_path: Optional[Path] = None) -> Di
                 (backtest_id,),
             ).fetchall()
         ]
+        current_holdings = []
+        if portfolio:
+            last_dt = portfolio[-1]["trade_date"]
+            current_holdings = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT trade_date, symbol, quantity, entry_price, market_price, market_value, unrealized_pnl
+                    FROM ml_backtest_positions
+                    WHERE backtest_id = ? AND trade_date = ?
+                    ORDER BY market_value DESC
+                    """,
+                    (backtest_id, last_dt),
+                ).fetchall()
+            ]
+    if not benchmark and portfolio:
+        b_df = _load_benchmark_series(
+            benchmark_symbol=run_row["benchmark_symbol"],
+            start_date=run_row["backtest_start_date"],
+            end_date=run_row["backtest_end_date"],
+            quantlab_db_path=db_path,
+        )
+        if not b_df.empty:
+            init_cap = float(run_row["initial_capital"])
+            base_close = float(b_df["close"].iloc[0])
+            for r in b_df.itertuples(index=False):
+                b_eq = (float(r.close) / base_close) * init_cap if base_close > 0 else init_cap
+                benchmark.append({
+                    "backtest_id": backtest_id,
+                    "benchmark_symbol": run_row["benchmark_symbol"],
+                    "trade_date": r.trade_date,
+                    "benchmark_close": float(r.close),
+                    "benchmark_equity": b_eq,
+                    "daily_return": 0.0 if pd.isna(r.daily_return) else float(r.daily_return),
+                })
+            if not metrics.get("benchmark_return_pct") and base_close > 0:
+                b_ret_pct = (float(b_df["close"].iloc[-1]) / base_close - 1.0) * 100.0
+                metrics["benchmark_return_pct"] = b_ret_pct
+                if "total_return_pct" in metrics:
+                    metrics["alpha_pct"] = metrics["total_return_pct"] - b_ret_pct
     return {
         "run": dict(run_row),
         "metrics": metrics,
         "portfolio": portfolio,
         "benchmark": benchmark,
         "trades": trades,
+        "current_holdings": current_holdings,
     }
+
+
+def save_master_strategy_from_backtest(
+    backtest_id: str,
+    master_name: str,
+    notes: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> str:
+    """Save a completed backtest's models, strategy rules, universe, and benchmark as a Master Strategy."""
+    clean_name = master_name.strip()
+    if not clean_name:
+        raise ValueError("Master Strategy name cannot be empty.")
+
+    with quantlab_db_session(db_path) as conn:
+        bt_row = conn.execute("SELECT * FROM ml_backtest_runs WHERE backtest_id = ?", (backtest_id,)).fetchone()
+        if not bt_row:
+            raise ValueError(f"Backtest not found: {backtest_id}")
+        strat_row = conn.execute(
+            "SELECT * FROM ml_strategy_definitions WHERE strategy_id = ?",
+            (bt_row["strategy_id"],),
+        ).fetchone()
+        if not strat_row:
+            raise ValueError(f"Strategy definition not found: {bt_row['strategy_id']}")
+
+        metrics = {
+            r["metric_name"]: r["metric_value"]
+            for r in conn.execute(
+                "SELECT metric_name, metric_value FROM ml_backtest_metrics WHERE backtest_id = ?",
+                (backtest_id,),
+            ).fetchall()
+        }
+        raw_costs = json.loads(strat_row["costs_config_json"] or "{}")
+        combo_config = raw_costs.get("combo_config") or {}
+        exit_rules = raw_costs.get("exit_rules") or {
+            "mode": strat_row["exit_timing"] or "holding_period",
+            "enforce_max_holding": True,
+        }
+        slippage_bps = float(raw_costs.get("slippage_pct", DEFAULT_COSTS_CONFIG["slippage_pct"]) * 10000.0)
+
+        strategy_config = {
+            "selection_method": strat_row["selection_method"],
+            "top_n": int(strat_row["top_n"]),
+            "min_probability": strat_row["min_probability"],
+            "min_expected_return": strat_row["min_expected_return"],
+            "allocation_method": strat_row["allocation_method"],
+            "max_allocation_pct": float(strat_row["max_allocation_pct"]),
+            "holding_days": int(strat_row["holding_days"]),
+            "entry_timing": strat_row["entry_timing"],
+            "stop_loss_pct": strat_row["stop_loss_pct"],
+            "take_profit_pct": strat_row["take_profit_pct"],
+            "non_overlapping": bool(strat_row["non_overlapping"]),
+            "slippage_bps": slippage_bps,
+            "exit_rules": exit_rules,
+        }
+        universe_config = json.loads(bt_row["universe_config_json"] or "{}")
+
+        existing = conn.execute(
+            "SELECT master_id FROM ml_master_strategies WHERE master_name = ?",
+            (clean_name,),
+        ).fetchone()
+        if existing:
+            master_id = existing["master_id"]
+            conn.execute(
+                """
+                UPDATE ml_master_strategies
+                SET notes = ?, primary_run_id = ?, ranking_run_id = ?, regime_run_id = ?,
+                    strategy_config_json = ?, universe_config_json = ?, combo_config_json = ?,
+                    benchmark_symbol = ?, initial_capital = ?, source_backtest_id = ?,
+                    last_cagr_pct = ?, last_alpha_pct = ?, last_sharpe_ratio = ?,
+                    updated_at = datetime('now')
+                WHERE master_id = ?
+                """,
+                (
+                    notes,
+                    bt_row["run_id"],
+                    combo_config.get("ranking_run_id"),
+                    combo_config.get("regime_run_id"),
+                    json.dumps(strategy_config),
+                    json.dumps(universe_config),
+                    json.dumps(combo_config),
+                    bt_row["benchmark_symbol"],
+                    float(bt_row["initial_capital"]),
+                    backtest_id,
+                    metrics.get("cagr_pct"),
+                    metrics.get("alpha_pct"),
+                    metrics.get("sharpe_ratio"),
+                    master_id,
+                ),
+            )
+            return master_id
+
+        master_id = f"MST-{uuid.uuid4().hex[:10].upper()}"
+        conn.execute(
+            """
+            INSERT INTO ml_master_strategies (
+                master_id, master_name, notes, primary_run_id, ranking_run_id, regime_run_id,
+                strategy_config_json, universe_config_json, combo_config_json,
+                benchmark_symbol, initial_capital, source_backtest_id,
+                last_cagr_pct, last_alpha_pct, last_sharpe_ratio
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                master_id,
+                clean_name,
+                notes,
+                bt_row["run_id"],
+                combo_config.get("ranking_run_id"),
+                combo_config.get("regime_run_id"),
+                json.dumps(strategy_config),
+                json.dumps(universe_config),
+                json.dumps(combo_config),
+                bt_row["benchmark_symbol"],
+                float(bt_row["initial_capital"]),
+                backtest_id,
+                metrics.get("cagr_pct"),
+                metrics.get("alpha_pct"),
+                metrics.get("sharpe_ratio"),
+            ),
+        )
+        return master_id
+
+
+def list_master_strategies(
+    search_query: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """List saved Master Strategies with model names, optionally filtered by search query."""
+    with quantlab_db_session(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM ml_master_strategies
+            ORDER BY updated_at DESC, created_at DESC
+            """
+        ).fetchall()
+        run_names = {
+            r["run_id"]: f"{r['model_name']} v{r['version_number']}"
+            for r in conn.execute(
+                """
+                SELECT r.run_id, m.model_name, r.version_number
+                FROM ml_training_runs r
+                JOIN ml_model_definitions m ON r.model_id = m.model_id
+                """
+            ).fetchall()
+        }
+
+    items: List[Dict[str, Any]] = []
+    q = (search_query or "").strip().lower()
+    for r in rows:
+        item = dict(r)
+        item["primary_model"] = run_names.get(item["primary_run_id"], item["primary_run_id"])
+        item["ranking_model"] = run_names.get(item["ranking_run_id"], item["ranking_run_id"]) if item.get("ranking_run_id") else "-"
+        item["regime_model"] = run_names.get(item["regime_run_id"], item["regime_run_id"]) if item.get("regime_run_id") else "-"
+        item["strategy_config"] = json.loads(item["strategy_config_json"] or "{}")
+        item["universe_config"] = json.loads(item["universe_config_json"] or "{}")
+        item["combo_config"] = json.loads(item["combo_config_json"] or "{}")
+        if q:
+            haystack = " ".join([
+                str(item.get("master_name", "")),
+                str(item.get("notes") or ""),
+                str(item.get("primary_model", "")),
+                str(item.get("ranking_model", "")),
+                str(item.get("regime_model", "")),
+                str(item.get("benchmark_symbol", "")),
+            ]).lower()
+            if q not in haystack:
+                continue
+        items.append(item)
+    return items
+
+
+def get_master_strategy(master_id: str, db_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Fetch a single Master Strategy with parsed JSON configs."""
+    with quantlab_db_session(db_path) as conn:
+        row = conn.execute("SELECT * FROM ml_master_strategies WHERE master_id = ?", (master_id,)).fetchone()
+        if not row:
+            raise ValueError(f"Master Strategy not found: {master_id}")
+    item = dict(row)
+    item["strategy_config"] = json.loads(item["strategy_config_json"] or "{}")
+    item["universe_config"] = json.loads(item["universe_config_json"] or "{}")
+    item["combo_config"] = json.loads(item["combo_config_json"] or "{}")
+    return item
+
+
+def update_master_strategy(
+    master_id: str,
+    master_name: Optional[str] = None,
+    notes: Optional[str] = None,
+    benchmark_symbol: Optional[str] = None,
+    initial_capital: Optional[float] = None,
+    strategy_config: Optional[Dict[str, Any]] = None,
+    universe_config: Optional[Dict[str, Any]] = None,
+    combo_config: Optional[Dict[str, Any]] = None,
+    db_path: Optional[Path] = None,
+) -> None:
+    """Update editable parameters of a saved Master Strategy."""
+    cur = get_master_strategy(master_id, db_path=db_path)
+    new_name = master_name.strip() if master_name is not None else cur["master_name"]
+    if not new_name:
+        raise ValueError("Master Strategy name cannot be empty.")
+    new_notes = notes if notes is not None else cur.get("notes")
+    new_bench = benchmark_symbol if benchmark_symbol is not None else cur["benchmark_symbol"]
+    new_cap = float(initial_capital) if initial_capital is not None else float(cur["initial_capital"])
+    new_strat = strategy_config if strategy_config is not None else cur["strategy_config"]
+    new_univ = universe_config if universe_config is not None else cur["universe_config"]
+    new_combo = combo_config if combo_config is not None else cur["combo_config"]
+
+    with quantlab_db_session(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE ml_master_strategies
+            SET master_name = ?, notes = ?, benchmark_symbol = ?, initial_capital = ?,
+                ranking_run_id = ?, regime_run_id = ?,
+                strategy_config_json = ?, universe_config_json = ?, combo_config_json = ?,
+                updated_at = datetime('now')
+            WHERE master_id = ?
+            """,
+            (
+                new_name,
+                new_notes,
+                new_bench,
+                new_cap,
+                new_combo.get("ranking_run_id") if new_combo else None,
+                new_combo.get("regime_run_id") if new_combo else None,
+                json.dumps(new_strat),
+                json.dumps(new_univ),
+                json.dumps(new_combo or {}),
+                master_id,
+            ),
+        )
+
+
+def delete_master_strategy(master_id: str, db_path: Optional[Path] = None) -> None:
+    """Delete a saved Master Strategy (preserves historical backtest runs)."""
+    with quantlab_db_session(db_path) as conn:
+        conn.execute("DELETE FROM ml_master_strategies WHERE master_id = ?", (master_id,))
+
+
+def replay_master_strategy(
+    master_id: str,
+    backtest_start_date: str,
+    backtest_end_date: str,
+    market_db_path: Optional[Path] = None,
+    quantlab_db_path: Optional[Path] = None,
+    progress_cb: ProgressCallback = None,
+) -> Dict[str, Any]:
+    """Replay a saved Master Strategy over a chosen date window using its saved models and parameters."""
+    mst = get_master_strategy(master_id, db_path=quantlab_db_path)
+    sc = mst["strategy_config"]
+    uc = mst["universe_config"]
+    cc = mst["combo_config"]
+
+    costs = dict(DEFAULT_COSTS_CONFIG)
+    costs["slippage_pct"] = float(sc.get("slippage_bps", 5.0)) / 10000.0
+
+    sid = create_strategy_definition(
+        strategy_name=f"{mst['master_name']}__replay",
+        selection_method=sc.get("selection_method", "top_n"),
+        top_n=int(sc.get("top_n", 10)),
+        min_probability=sc.get("min_probability"),
+        min_expected_return=sc.get("min_expected_return"),
+        allocation_method=sc.get("allocation_method", "compounded_equal"),
+        max_allocation_pct=float(sc.get("max_allocation_pct", 0.15)),
+        holding_days=int(sc.get("holding_days", 5)),
+        entry_timing=sc.get("entry_timing", "next_open"),
+        stop_loss_pct=sc.get("stop_loss_pct"),
+        take_profit_pct=sc.get("take_profit_pct"),
+        non_overlapping=bool(sc.get("non_overlapping", True)),
+        costs_config=costs,
+        exit_rules=sc.get("exit_rules"),
+        combo_config=cc or None,
+        db_path=quantlab_db_path,
+    )
+
+    res = run_backtest(
+        run_id=mst["primary_run_id"],
+        strategy_id=sid,
+        backtest_start_date=backtest_start_date,
+        backtest_end_date=backtest_end_date,
+        initial_capital=float(mst["initial_capital"]),
+        benchmark_symbol=mst["benchmark_symbol"],
+        universe_mode=uc.get("mode"),
+        sectors=uc.get("sectors") or None,
+        custom_symbols=uc.get("custom_symbols") or None,
+        only_fno=bool(uc.get("only_fno", False)),
+        cap_tiers=uc.get("cap_tiers") or None,
+        market_db_path=market_db_path,
+        quantlab_db_path=quantlab_db_path,
+        progress_cb=progress_cb,
+    )
+
+    with quantlab_db_session(quantlab_db_path) as conn:
+        conn.execute(
+            """
+            UPDATE ml_master_strategies
+            SET source_backtest_id = ?, last_cagr_pct = ?, last_alpha_pct = ?,
+                last_sharpe_ratio = ?, updated_at = datetime('now')
+            WHERE master_id = ?
+            """,
+            (
+                res["backtest_id"],
+                res["metrics"].get("cagr_pct"),
+                res["metrics"].get("alpha_pct"),
+                res["metrics"].get("sharpe_ratio"),
+                master_id,
+            ),
+        )
+    return res
+

@@ -19,9 +19,14 @@ from database.schema import init_quantlab_db
 from engines.backtest_engine import (
     DEFAULT_COSTS_CONFIG,
     create_strategy_definition,
+    delete_master_strategy,
     get_backtest_details,
     list_backtest_runs,
+    list_master_strategies,
+    replay_master_strategy,
     run_backtest,
+    save_master_strategy_from_backtest,
+    update_master_strategy,
 )
 from engines.data_loader import get_universe_symbols
 from engines.progress import StreamlitProgressTracker
@@ -30,7 +35,7 @@ from ml.trainer import get_run_state_labels
 st.set_page_config(page_title="Strategy Backtester | Quant Model Lab", page_icon="📈", layout="wide")
 init_quantlab_db()
 st.title("📈 Strategy Backtester")
-st.caption("Simulate daily-bar portfolio execution (`T` close signal → `T+1` open entry) with Indian equity costs & `NIFTY50_EW` benchmark.")
+st.caption("Simulate daily-bar portfolio execution (`T` close signal → `T+1` open entry) with Indian equity costs, sector benchmarks, and Master Strategies.")
 
 runs = [r for r in list_training_runs() if r["status"] == "COMPLETED"]
 if not runs:
@@ -62,6 +67,14 @@ with c1:
     bt_start = st.date_input("Backtest Start Date", value=default_bt_start, min_value=min_dt, max_value=max_dt)
     bt_end = st.date_input("Backtest End Date", value=max_dt, min_value=min_dt, max_value=max_dt)
     initial_cap = st.number_input("Initial Capital (INR)", min_value=100_000.0, value=DEFAULT_INITIAL_CAPITAL, step=100_000.0)
+    all_sector_names = [s["sector"] for s in list_sectors()]
+    benchmark_options = [DEFAULT_BENCHMARK_SYMBOL] + [s for s in all_sector_names if s != DEFAULT_BENCHMARK_SYMBOL]
+    benchmark_symbol = st.selectbox(
+        "Benchmark (Sector / Index for Equity Curve & Alpha)",
+        benchmark_options,
+        index=0,
+        format_func=lambda b: f"{b} (Equal-Weighted NIFTY50)" if b == DEFAULT_BENCHMARK_SYMBOL else f"Sector: {b} (Equal-Weighted)",
+    )
 
     with st.expander("🎯 Backtest Stock Set (Universe, Sectors, F&O, Cap Tiers)", expanded=False):
         bt_univ_choice = st.selectbox(
@@ -286,7 +299,7 @@ if st.button("▶️ Run Backtest", type="primary", use_container_width=True):
                 backtest_start_date=bt_start.strftime("%Y-%m-%d"),
                 backtest_end_date=bt_end.strftime("%Y-%m-%d"),
                 initial_capital=float(initial_cap),
-                benchmark_symbol=DEFAULT_BENCHMARK_SYMBOL,
+                benchmark_symbol=benchmark_symbol,
                 universe_mode=None if bt_univ_choice == "model_default" else bt_univ_choice,
                 sectors=bt_sectors if bt_univ_choice == "sector" else None,
                 custom_symbols=bt_custom_syms if bt_univ_choice == "individual" else None,
@@ -317,6 +330,115 @@ if st.button("▶️ Run Backtest", type="primary", use_container_width=True):
             st.error(f"Backtest failed: {exc}")
 
 st.markdown("---")
+st.subheader("⭐ Master Strategies Library")
+mst_search = st.text_input("🔍 Search Master Strategies (by name, model, notes, or benchmark)", placeholder="Type to filter saved strategies...")
+master_list = list_master_strategies(search_query=mst_search)
+if not master_list:
+    st.info("No saved Master Strategies match your filter. Run a backtest below and click **⭐ Save as Master Strategy**.")
+else:
+    mst_df = pd.DataFrame(master_list)[[
+        "master_id", "master_name", "primary_model", "ranking_model", "regime_model",
+        "benchmark_symbol", "last_cagr_pct", "last_alpha_pct", "last_sharpe_ratio", "updated_at",
+    ]]
+    st.dataframe(mst_df, use_container_width=True, hide_index=True)
+
+    mst_map = {f"{item['master_name']} ({item['master_id']})": item for item in master_list}
+    sel_mst_label = st.selectbox("Select Master Strategy", list(mst_map.keys()))
+    sel_mst = mst_map[sel_mst_label]
+
+    rp1, rp2, rp3 = st.columns([1.0, 1.0, 1.5])
+    rep_start = rp1.date_input("Replay Start Date", value=bt_start, min_value=min_dt, max_value=max_dt, key=f"rep_s_{sel_mst['master_id']}")
+    rep_end = rp2.date_input("Replay End Date", value=bt_end, min_value=min_dt, max_value=max_dt, key=f"rep_e_{sel_mst['master_id']}")
+    rp3.write("")
+    if rp3.button("▶️ Replay Master Strategy", type="primary", use_container_width=True, key=f"rep_btn_{sel_mst['master_id']}"):
+        if rep_start >= rep_end:
+            st.error("Replay Start Date must be earlier than End Date.")
+        else:
+            tracker = StreamlitProgressTracker(f"Replaying Master Strategy '{sel_mst['master_name']}'...")
+            try:
+                rep_res = replay_master_strategy(
+                    master_id=sel_mst["master_id"],
+                    backtest_start_date=rep_start.strftime("%Y-%m-%d"),
+                    backtest_end_date=rep_end.strftime("%Y-%m-%d"),
+                    progress_cb=tracker.update,
+                )
+                tracker.complete(f"Replay complete! Backtest `{rep_res['backtest_id']}`")
+                st.success(f"Replayed `{sel_mst['master_name']}` → Backtest `{rep_res['backtest_id']}` (CAGR: {rep_res['metrics'].get('cagr_pct', 0):.2f}%)")
+                st.rerun()
+            except Exception as exc:
+                tracker.fail(str(exc))
+                st.error(f"Replay failed: {exc}")
+
+    ed_col, del_col = st.columns([3.0, 1.0])
+    with ed_col.expander("✏️ Edit Master Strategy Parameters"):
+        sc = sel_mst["strategy_config"]
+        uc = sel_mst["universe_config"]
+        er = sc.get("exit_rules") or {}
+
+        e_name = st.text_input("Master Strategy Name", value=sel_mst["master_name"], key=f"ed_name_{sel_mst['master_id']}")
+        e_notes = st.text_input("Notes", value=sel_mst.get("notes") or "", key=f"ed_notes_{sel_mst['master_id']}")
+        ec1, ec2, ec3 = st.columns(3)
+        bench_idx = benchmark_options.index(sel_mst["benchmark_symbol"]) if sel_mst["benchmark_symbol"] in benchmark_options else 0
+        e_bench = ec1.selectbox("Benchmark", benchmark_options, index=bench_idx, key=f"ed_bench_{sel_mst['master_id']}")
+        e_cap = ec2.number_input("Initial Capital (INR)", min_value=100_000.0, value=float(sel_mst["initial_capital"]), step=100_000.0, key=f"ed_cap_{sel_mst['master_id']}")
+        e_topn = ec3.number_input("Top N Stocks", min_value=1, max_value=50, value=int(sc.get("top_n", 10)), key=f"ed_topn_{sel_mst['master_id']}")
+
+        ec4, ec5, ec6 = st.columns(3)
+        e_hold = ec4.number_input("Holding / Max Days", min_value=1, max_value=250, value=int(sc.get("holding_days", 5)), key=f"ed_hold_{sel_mst['master_id']}")
+        e_max_w = ec5.number_input("Max Position Weight", min_value=0.02, max_value=1.0, value=float(sc.get("max_allocation_pct", 0.15)), step=0.05, key=f"ed_maxw_{sel_mst['master_id']}")
+        e_slip = ec6.number_input("Slippage (bps)", min_value=0.0, max_value=50.0, value=float(sc.get("slippage_bps", 5.0)), key=f"ed_slip_{sel_mst['master_id']}")
+
+        ec7, ec8, ec9 = st.columns(3)
+        alloc_keys = list(ALLOC_LABELS.keys())
+        alloc_idx = alloc_keys.index(sc.get("allocation_method", "compounded_equal")) if sc.get("allocation_method") in alloc_keys else 0
+        e_alloc = ec7.selectbox("Position Sizing", alloc_keys, index=alloc_idx, format_func=lambda k: ALLOC_LABELS[k], key=f"ed_alloc_{sel_mst['master_id']}")
+        exit_keys = list(EXIT_LABELS.keys())
+        exit_idx = exit_keys.index(er.get("mode", "holding_period")) if er.get("mode") in exit_keys else 0
+        e_exit = ec8.selectbox("Exit Rule", exit_keys, index=exit_idx, format_func=lambda k: EXIT_LABELS[k], key=f"ed_exit_{sel_mst['master_id']}")
+        e_rsi = ec9.number_input("RSI Threshold", min_value=10.0, max_value=80.0, value=float(er.get("rsi_threshold", 45.0)), step=5.0, key=f"ed_rsi_{sel_mst['master_id']}")
+
+        ec10, ec11, ec12 = st.columns(3)
+        e_sl_on = ec10.checkbox("Enable SL %", value=sc.get("stop_loss_pct") is not None, key=f"ed_slon_{sel_mst['master_id']}")
+        e_sl = ec10.number_input("SL %", min_value=0.5, max_value=30.0, value=float((sc.get("stop_loss_pct") or 0.05) * 100.0), key=f"ed_sl_{sel_mst['master_id']}")
+        e_tp_on = ec11.checkbox("Enable TP %", value=sc.get("take_profit_pct") is not None, key=f"ed_tpon_{sel_mst['master_id']}")
+        e_tp = ec11.number_input("TP %", min_value=0.5, max_value=50.0, value=float((sc.get("take_profit_pct") or 0.10) * 100.0), key=f"ed_tp_{sel_mst['master_id']}")
+        e_fno = ec12.checkbox("Only F&O Stocks", value=bool(uc.get("only_fno", False)), key=f"ed_fno_{sel_mst['master_id']}")
+
+        if st.button("💾 Save Parameter Changes", key=f"save_ed_{sel_mst['master_id']}"):
+            new_sc = {
+                **sc,
+                "top_n": int(e_topn),
+                "holding_days": int(e_hold),
+                "max_allocation_pct": float(e_max_w),
+                "slippage_bps": float(e_slip),
+                "allocation_method": e_alloc,
+                "stop_loss_pct": (e_sl / 100.0) if e_sl_on else None,
+                "take_profit_pct": (e_tp / 100.0) if e_tp_on else None,
+                "exit_rules": {
+                    **er,
+                    "mode": e_exit,
+                    "rsi_threshold": float(e_rsi),
+                },
+            }
+            new_uc = {**uc, "only_fno": bool(e_fno)}
+            update_master_strategy(
+                master_id=sel_mst["master_id"],
+                master_name=e_name,
+                notes=e_notes or None,
+                benchmark_symbol=e_bench,
+                initial_capital=float(e_cap),
+                strategy_config=new_sc,
+                universe_config=new_uc,
+            )
+            st.success(f"Updated Master Strategy `{e_name}`.")
+            st.rerun()
+
+    if del_col.button("🗑️ Delete Master Strategy", key=f"del_mst_{sel_mst['master_id']}", use_container_width=True):
+        delete_master_strategy(sel_mst["master_id"])
+        st.warning(f"Deleted Master Strategy `{sel_mst['master_name']}`.")
+        st.rerun()
+
+st.markdown("---")
 st.subheader("Backtest Results")
 bt_runs = list_backtest_runs()
 if not bt_runs:
@@ -324,7 +446,7 @@ if not bt_runs:
     st.stop()
 
 st.dataframe(
-    pd.DataFrame(bt_runs)[["backtest_id", "model_name", "strategy_name", "backtest_start_date", "backtest_end_date", "initial_capital", "created_at"]],
+    pd.DataFrame(bt_runs)[["backtest_id", "model_name", "strategy_name", "benchmark_symbol", "backtest_start_date", "backtest_end_date", "initial_capital", "created_at"]],
     use_container_width=True,
     hide_index=True,
 )
@@ -332,11 +454,13 @@ st.dataframe(
 sel_bt_id = st.selectbox("Inspect Backtest ID", [b["backtest_id"] for b in bt_runs])
 details = get_backtest_details(sel_bt_id)
 m = details["metrics"]
+bench_label = details["run"].get("benchmark_symbol", DEFAULT_BENCHMARK_SYMBOL)
+bt_strat_name = next((b["strategy_name"] for b in bt_runs if b["backtest_id"] == sel_bt_id), sel_bt_id)
 
 m1, m2, m3, m4, m5, m6 = st.columns(6)
 m1.metric("Total Return", f"{m.get('total_return_pct', 0):.2f}%")
 m2.metric("CAGR", f"{m.get('cagr_pct', 0):.2f}%")
-m3.metric("Benchmark Return", f"{m.get('benchmark_return_pct', 0):.2f}%")
+m3.metric(f"Benchmark ({bench_label})", f"{m.get('benchmark_return_pct', 0):.2f}%")
 m4.metric("Alpha", f"{m.get('alpha_pct', 0):.2f}%")
 m5.metric("Sharpe Ratio", f"{m.get('sharpe_ratio', 0):.2f}")
 m6.metric("Max Drawdown", f"{m.get('max_drawdown_pct', 0):.2f}%")
@@ -348,6 +472,23 @@ n3.metric("Avg Trade Return", f"{m.get('avg_trade_return_pct', 0):.2f}%")
 n4.metric("Sortino Ratio", f"{m.get('sortino_ratio', 0):.2f}")
 n5.metric("Calmar Ratio", f"{m.get('calmar_ratio', 0):.2f}")
 n6.metric("Final Equity", f"₹{m.get('final_equity', 0):,.0f}")
+
+with st.expander("⭐ Save This Backtest as a Master Strategy", expanded=False):
+    sm1, sm2, sm3 = st.columns([1.5, 2.0, 1.2])
+    mst_name_in = sm1.text_input("Master Strategy Name", value=bt_strat_name, key=f"mst_name_{sel_bt_id}")
+    mst_notes_in = sm2.text_input("Notes (optional)", value="", key=f"mst_notes_{sel_bt_id}")
+    sm3.write("")
+    if sm3.button("⭐ Save Master Strategy", type="primary", use_container_width=True, key=f"save_mst_{sel_bt_id}"):
+        try:
+            new_mst_id = save_master_strategy_from_backtest(
+                backtest_id=sel_bt_id,
+                master_name=mst_name_in,
+                notes=mst_notes_in or None,
+            )
+            st.success(f"Saved Master Strategy `{mst_name_in}` (`{new_mst_id}`)!")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not save Master Strategy: {exc}")
 
 bt_run_info = get_training_run(details["run"]["run_id"])
 if bt_run_info:
@@ -368,19 +509,133 @@ if bt_run_info:
 
 port_df = pd.DataFrame(details["portfolio"])
 bench_df = pd.DataFrame(details["benchmark"])
+holdings = details.get("current_holdings", [])
 
 if not port_df.empty:
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=port_df["trade_date"], y=port_df["total_equity"], name="Strategy Equity", line=dict(width=2.5)))
-    if not bench_df.empty:
-        fig.add_trace(go.Scatter(x=bench_df["trade_date"], y=bench_df["benchmark_equity"], name=DEFAULT_BENCHMARK_SYMBOL, line=dict(dash="dash")))
-    fig.update_layout(title="Portfolio Equity Curve vs Benchmark", xaxis_title="Date", yaxis_title="Equity (INR)")
-    st.plotly_chart(fig, use_container_width=True)
+    tab_curve, tab_monthly, tab_holdings = st.tabs([
+        "📈 Portfolio Curve & Drawdown",
+        "📅 Monthly Returns",
+        f"💼 Current Holdings ({len(holdings)})",
+    ])
 
-    dd_fig = go.Figure()
-    dd_fig.add_trace(go.Scatter(x=port_df["trade_date"], y=port_df["drawdown_pct"], fill="tozeroy", name="Drawdown %", line=dict(color="crimson")))
-    dd_fig.update_layout(title="Strategy Drawdown (%)", xaxis_title="Date", yaxis_title="Drawdown %")
-    st.plotly_chart(dd_fig, use_container_width=True)
+    with tab_curve:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=port_df["trade_date"], y=port_df["total_equity"], name="Strategy Equity", line=dict(width=2.5)))
+        if not bench_df.empty:
+            fig.add_trace(go.Scatter(x=bench_df["trade_date"], y=bench_df["benchmark_equity"], name=bench_label, line=dict(dash="dash")))
+        fig.update_layout(title=f"Portfolio Equity Curve vs {bench_label}", xaxis_title="Date", yaxis_title="Equity (INR)")
+        st.plotly_chart(fig, use_container_width=True)
+
+        dd_fig = go.Figure()
+        dd_fig.add_trace(go.Scatter(x=port_df["trade_date"], y=port_df["drawdown_pct"], fill="tozeroy", name="Drawdown %", line=dict(color="crimson")))
+        dd_fig.update_layout(title="Strategy Drawdown (%)", xaxis_title="Date", yaxis_title="Drawdown %")
+        st.plotly_chart(dd_fig, use_container_width=True)
+
+    with tab_monthly:
+        p_tmp = port_df.copy()
+        p_tmp["dt"] = pd.to_datetime(p_tmp["trade_date"])
+        p_tmp["ym"] = p_tmp["dt"].dt.to_period("M")
+        p_tmp["year"] = p_tmp["dt"].dt.year
+        p_tmp["month"] = p_tmp["dt"].dt.month
+        m_strat = (
+            p_tmp.groupby("ym", as_index=False)["daily_return"]
+            .apply(lambda s: ((1.0 + s.fillna(0.0)).prod() - 1.0) * 100.0)
+            .rename(columns={"daily_return": "Strategy %"})
+        )
+        m_strat["Month"] = m_strat["ym"].astype(str)
+        m_strat["Year"] = m_strat["ym"].dt.year
+        m_strat["M"] = m_strat["ym"].dt.month
+
+        if not bench_df.empty and "daily_return" in bench_df.columns:
+            b_tmp = bench_df.copy()
+            b_tmp["ym"] = pd.to_datetime(b_tmp["trade_date"]).dt.to_period("M")
+            m_bench = (
+                b_tmp.groupby("ym", as_index=False)["daily_return"]
+                .apply(lambda s: ((1.0 + s.fillna(0.0)).prod() - 1.0) * 100.0)
+                .rename(columns={"daily_return": f"{bench_label} %"})
+            )
+            m_merged = m_strat.merge(m_bench, on="ym", how="left")
+        else:
+            m_merged = m_strat
+
+        # Bar chart from start month to end month (green >= 0, red < 0)
+        strat_colors = ["#16a34a" if v >= 0 else "#dc2626" for v in m_merged["Strategy %"].fillna(0.0)]
+        m_fig = go.Figure()
+        m_fig.add_trace(go.Bar(
+            x=m_merged["Month"],
+            y=m_merged["Strategy %"],
+            name="Strategy %",
+            marker_color=strat_colors,
+        ))
+        if f"{bench_label} %" in m_merged.columns:
+            m_fig.add_trace(go.Bar(
+                x=m_merged["Month"],
+                y=m_merged[f"{bench_label} %"],
+                name=f"{bench_label} %",
+                marker_color="#64748b",
+                opacity=0.65,
+            ))
+        m_fig.update_layout(
+            title=f"Monthly Returns ({m_merged['Month'].iloc[0]} to {m_merged['Month'].iloc[-1]})",
+            xaxis_title="Month",
+            yaxis_title="Return (%)",
+            barmode="group",
+        )
+        st.plotly_chart(m_fig, use_container_width=True)
+
+        # Year x Month matrix table
+        month_names = {1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun",
+                       7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec"}
+        piv = m_merged.pivot(index="Year", columns="M", values="Strategy %").rename(columns=month_names)
+        for col in month_names.values():
+            if col not in piv.columns:
+                piv[col] = None
+        piv = piv[list(month_names.values())]
+        yr_ret = (
+            p_tmp.groupby("year")["daily_return"]
+            .apply(lambda s: ((1.0 + s.fillna(0.0)).prod() - 1.0) * 100.0)
+        )
+        piv["Year Total %"] = yr_ret
+        piv_num = piv.apply(pd.to_numeric, errors="coerce").round(2)
+
+        def _color_ret(val: float) -> str:
+            if pd.isna(val):
+                return ""
+            if val > 0:
+                return "background-color: rgba(22, 163, 74, 0.22); color: #16a34a; font-weight: 600;"
+            if val < 0:
+                return "background-color: rgba(220, 38, 38, 0.22); color: #dc2626; font-weight: 600;"
+            return ""
+
+        styler = piv_num.style.format(lambda v: "-" if pd.isna(v) else f"{v:.2f}%")
+        styler = styler.map(_color_ret) if hasattr(styler, "map") else styler.applymap(_color_ret)
+        st.caption("Monthly Strategy Returns Matrix (%)")
+        st.dataframe(styler, use_container_width=True)
+
+    with tab_holdings:
+        last_row = port_df.iloc[-1]
+        h1, h2, h3, h4 = st.columns(4)
+        h1.metric("As of Date", str(last_row["trade_date"]))
+        h2.metric("Total Equity", f"₹{float(last_row['total_equity']):,.0f}")
+        h3.metric("Invested Value", f"₹{float(last_row['invested_value']):,.0f}")
+        h4.metric("Cash Balance", f"₹{float(last_row['cash']):,.0f}")
+
+        if not holdings:
+            st.info("No open positions held at the end of the backtest (100% Cash).")
+        else:
+            hdf = pd.DataFrame(holdings)
+            tot_eq = float(last_row["total_equity"]) or 1.0
+            hdf["unrealized_pnl_pct"] = ((hdf["market_price"] / hdf["entry_price"]) - 1.0) * 100.0
+            hdf["weight_pct"] = (hdf["market_value"] / tot_eq) * 100.0
+            disp_cols = [
+                "symbol", "quantity", "entry_price", "market_price",
+                "market_value", "weight_pct", "unrealized_pnl", "unrealized_pnl_pct",
+            ]
+            st.dataframe(
+                hdf[disp_cols].round({"entry_price": 2, "market_price": 2, "market_value": 2, "weight_pct": 2, "unrealized_pnl": 2, "unrealized_pnl_pct": 2}),
+                use_container_width=True,
+                hide_index=True,
+            )
 
 if details["trades"]:
     with st.expander(f"Completed Trades ({len(details['trades'])})"):

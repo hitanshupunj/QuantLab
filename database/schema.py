@@ -169,6 +169,27 @@ CREATE TABLE IF NOT EXISTS ml_strategy_definitions (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- 10b. Saved Master Strategies (searchable, replayable, editable, deletable)
+CREATE TABLE IF NOT EXISTS ml_master_strategies (
+    master_id TEXT PRIMARY KEY,
+    master_name TEXT NOT NULL UNIQUE,
+    notes TEXT,
+    primary_run_id TEXT NOT NULL,
+    ranking_run_id TEXT,
+    regime_run_id TEXT,
+    strategy_config_json TEXT NOT NULL,
+    universe_config_json TEXT NOT NULL,
+    combo_config_json TEXT,
+    benchmark_symbol TEXT NOT NULL DEFAULT 'NIFTY50_EW',
+    initial_capital REAL NOT NULL DEFAULT 1000000.0,
+    source_backtest_id TEXT,
+    last_cagr_pct REAL,
+    last_alpha_pct REAL,
+    last_sharpe_ratio REAL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- 11. Backtesting executions
 CREATE TABLE IF NOT EXISTS ml_backtest_runs (
     backtest_id TEXT PRIMARY KEY,
